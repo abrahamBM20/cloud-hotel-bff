@@ -12,8 +12,8 @@ import java.io.IOException;
 
 /**
  * Protects the BFF entry point with the header injected by API Gateway.
- * Reservation endpoints are excluded because they are protected by Cognito JWT
- * and publish or query the asynchronous Lambda workflow.
+ * The public room catalog and health endpoint are excluded; all other API routes
+ * require the header configured on the API Gateway integration.
  */
 @Component
 public class SecretGatewayFilter extends OncePerRequestFilter {
@@ -26,11 +26,8 @@ public class SecretGatewayFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return "OPTIONS".equalsIgnoreCase(request.getMethod())
                 || "/api/health".equals(path)
-                || isReservationEndpoint(path);
-    }
-
-    private boolean isReservationEndpoint(String path) {
-        return path.matches("(/api)?/v1/reservations(/.*)?");
+                || ("GET".equalsIgnoreCase(request.getMethod())
+                    && path.matches("(/api)?/v1/rooms(/.*)?"));
     }
 
     @Override

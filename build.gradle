@@ -47,7 +47,7 @@ dependencies {
     // SNS: publica las solicitudes de reserva (SNS hotel-reservation-events
     //    -> SQS -> Lambda reservation-recorder). El BOM de AWS SDK v2 ya está importado arriba.
     implementation 'software.amazon.awssdk:sns'
-
+    implementation 'org.springframework.boot:spring-boot-starter-kafka'
 }
 
 tasks.named('test') {

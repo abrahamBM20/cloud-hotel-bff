@@ -1,11 +1,14 @@
 package com.hotel.bff.reservations;
 
+import com.hotel.bff.events.HotelEventPublisher;
 import com.hotel.bff.reservations.dto.ReservationRequestDto;
 import com.hotel.bff.reservations.dto.ReservationResponseDto;
 import com.hotel.bff.reservations.dto.ReservationStatusRequestDto;
 import com.hotel.bff.reservations.dto.ReservationStatusResponseDto;
 import com.hotel.bff.rooms.RoomService;
 import com.hotel.bff.rooms.dto.RoomDto;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -23,15 +26,19 @@ import java.util.UUID;
 @Service
 public class ReservationService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReservationService.class);
     private static final int DEFAULT_LIMIT = 100;
     private static final int MAX_LIMIT = 500;
 
     private final ReservationEventPublisher reservationEventPublisher;
+    private final HotelEventPublisher hotelEventPublisher;
     private final RoomService roomService;
 
     public ReservationService(ReservationEventPublisher reservationEventPublisher,
+                              HotelEventPublisher hotelEventPublisher,
                               RoomService roomService) {
         this.reservationEventPublisher = reservationEventPublisher;
+        this.hotelEventPublisher = hotelEventPublisher;
         this.roomService = roomService;
     }
 
@@ -78,9 +85,31 @@ public class ReservationService {
                 room.roomNumber(), room.roomType(), request.checkIn(), request.checkOut(), guests,
                 totalAmount, request.notes(), requestedAt, requester);
 
+        Map<String, Object> reservationEvent = new LinkedHashMap<>();
+        reservationEvent.put("reservationId", reservationId);
+        reservationEvent.put("roomNumber", room.roomNumber());
+        reservationEvent.put("roomType", room.roomType());
+        reservationEvent.put("checkIn", request.checkIn().toString());
+        reservationEvent.put("checkOut", request.checkOut() == null ? null : request.checkOut().toString());
+        reservationEvent.put("guests", guests);
+        reservationEvent.put("totalAmount", totalAmount);
+        reservationEvent.put("status", ReservationStatus.PENDIENTE.name());
+        reservationEvent.put("requestedAt", requestedAt.toString());
+        String kafkaEventStatus = "PUBLISHED";
+        String kafkaEventWarning = null;
+        try {
+            hotelEventPublisher.publish("reservation.requested", reservationId, reservationEvent);
+        } catch (IllegalStateException exception) {
+            kafkaEventStatus = "FAILED";
+            kafkaEventWarning = "SNS aceptó la reserva, pero no se pudo publicar su evento en Kafka.";
+            LOGGER.error("SNS accepted reservation but Kafka publication failed; reservationId={}",
+                    reservationId, exception);
+        }
+
         return new ReservationResponseDto(reservationId, guestName, guestEmail, room.roomNumber(),
                 room.roomType(), request.checkIn(), request.checkOut(), guests, totalAmount,
-                ReservationStatus.PENDIENTE.name(), request.notes(), requestedAt, null);
+                ReservationStatus.PENDIENTE.name(), request.notes(), requestedAt, null,
+                kafkaEventStatus, kafkaEventWarning);
     }
 
     /** Cambia el estado de una reserva (check-in, check-out, cancelación). También es asíncrono. */
@@ -99,8 +128,21 @@ public class ReservationService {
         reservationEventPublisher.publishStatusChanged(reservationId, newStatus, request.notes(),
                 changedBy, changedAt);
 
+        Map<String, Object> statusEvent = new LinkedHashMap<>();
+        statusEvent.put("reservationId", reservationId);
+        statusEvent.put("newStatus", newStatus);
+        statusEvent.put("changedAt", changedAt.toString());
+        String message = "Cambio de estado encolado. La reserva se actualiza en unos segundos.";
+        try {
+            hotelEventPublisher.publish("reservation.status-changed", reservationId, statusEvent);
+        } catch (IllegalStateException exception) {
+            message += " SNS aceptó el cambio, pero no se pudo publicar el evento en Kafka.";
+            LOGGER.error("SNS accepted reservation status change but Kafka publication failed; reservationId={}",
+                    reservationId, exception);
+        }
+
         return new ReservationStatusResponseDto(reservationId, newStatus,
-                "Cambio de estado encolado. La reserva se actualiza en unos segundos.", changedAt);
+                message, changedAt);
     }
 
     /**
