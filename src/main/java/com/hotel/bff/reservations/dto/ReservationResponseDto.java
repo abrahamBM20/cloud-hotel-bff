@@ -21,6 +21,15 @@ public record ReservationResponseDto(
         String status,
         String notes,
         Instant requestedAt,
-        Instant updatedAt
+        Instant updatedAt,
+        String kafkaEventStatus,
+        String kafkaEventWarning
 ) {
+    public ReservationResponseDto(String id, String guestName, String guestEmail, String roomNumber,
+                                  String roomType, LocalDate checkIn, LocalDate checkOut, Integer guests,
+                                  BigDecimal totalAmount, String status, String notes, Instant requestedAt,
+                                  Instant updatedAt) {
+        this(id, guestName, guestEmail, roomNumber, roomType, checkIn, checkOut, guests,
+                totalAmount, status, notes, requestedAt, updatedAt, null, null);
+    }
 }

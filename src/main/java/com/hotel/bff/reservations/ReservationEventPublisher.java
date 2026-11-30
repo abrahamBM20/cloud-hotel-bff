@@ -19,7 +19,7 @@ import java.util.Map;
  * Publica los eventos de reservas en el topic SNS del hotel.
  *
  * El topic tiene dos suscripciones SQS, cada una con su FilterPolicy sobre el
- * campo "type" del cuerpo del mensaje:
+ * atributo SNS "type":
  *   - type = reservation.requested      -> cola de la Lambda 'reservation-recorder'
  *   - type = reservation.status-changed  -> cola de la Lambda 'reservation-status-updater'
  *
