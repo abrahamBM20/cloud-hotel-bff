@@ -108,8 +108,7 @@ jobs:
               -e API_GATEWAY_SECRET='${{ secrets.API_GATEWAY_SECRET }}' \
               -e AWS_REGION='${{ secrets.AWS_REGION }}' \
               -e SNS_RESERVATION_TOPIC_ARN='${{ secrets.SNS_RESERVATION_TOPIC_ARN }}' \
-              -e RESERVATION_QUERY_LAMBDA_FUNCTION_NAME='${{ vars.RESERVATION_QUERY_LAMBDA_FUNCTION_NAME || 'reservation-query' }}' \
-              -e RESERVATIONS_QUERY_TOKEN='${{ secrets.RESERVATIONS_QUERY_TOKEN }}' \
+              -e KPI_TABLE_NAME='${{ vars.KPI_TABLE_NAME || 'hotel-kpi-dashboard' }}' \
               -e KAFKA_BOOTSTRAP_SERVERS='localhost:29092' \
               -e ROOMS_SERVICE_URL='http://localhost:80' \
               --restart unless-stopped \
