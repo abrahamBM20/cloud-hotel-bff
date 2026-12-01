@@ -27,7 +27,7 @@ Modelado sobre `cloud-chati-bff`.
 │                                                          │
 │  GET  /api/v1/rooms            ──▶ ms-hotel-rooms      │
 │  GET  /api/v1/reservations     ──▶ ms-hotel-rooms (consulta síncrona)
-│  GET  /api/v1/admin/dashboard  ──▶ reservation-query Lambda ──▶ DynamoDB KPI
+│  GET  /api/v1/admin/dashboard  ──▶ DynamoDB KPI (lectura directa con IAM)
 │                                   └─▶ ms-hotel-rooms (ocupación)
 │  POST /api/v1/reservations     ──▶ SNS ─▶ SQS ─▶ Lambda reservation-recorder
 │  PATCH /api/v1/reservations/{id}/status ─▶ SNS ─▶ SQS ─▶ Lambda reservation-status-updater
@@ -40,7 +40,7 @@ Modelado sobre `cloud-chati-bff`.
 | Crear una reserva | Lambda `reservation-recorder` | Escritura asíncrona: SNS → SQS → Lambda |
 | Cambiar el estado | Lambda `reservation-status-updater` | Idem, encolado |
 | **Leer** las reservas | `ms-hotel-rooms` | El BFF delega la consulta síncrona a la tabla compartida |
-| Dashboard ADMIN | `reservation-query` + `ms-hotel-rooms` | KPI en DynamoDB; ocupación desde el catálogo de habitaciones |
+| Dashboard ADMIN | BFF → DynamoDB + `ms-hotel-rooms` | Lectura directa de KPI; ocupación desde el catálogo de habitaciones |
 | Validación de la reserva | BFF | Falla rápido con 400/404/409, sin gastar un mensaje de SQS |
 | Avisos al hotel | Lambda `notifier.js` | Publica en la API de notificaciones |
 
@@ -90,8 +90,9 @@ actividad reciente y ocupación actual. Ejemplo resumido:
 }
 ```
 
-Los contadores se registran después de confirmar la escritura; la ocupación se consulta
-directamente a `ms-hotel-rooms`. La fecha del día usa `America/Santiago`.
+Los contadores se registran después de confirmar la escritura; el BFF lee las métricas y
+la actividad directamente desde `hotel-kpi-dashboard`, y obtiene la ocupación desde
+`ms-hotel-rooms`. La fecha del día usa `America/Santiago`.
 
 **`POST /api/v1/reservations`**
 
@@ -165,18 +166,18 @@ huésped no puede leer reservas ajenas aunque manipule los query params.
 | `COGNITO_ISSUER_URI` | Pool de Cognito que valida el JWT | `us-east-1_rf0QM9OSc` |
 | `SNS_RESERVATION_TOPIC_ARN` | Topic SNS de reservas | — (obligatorio) |
 | `AWS_REGION` | Región de AWS | `us-east-1` |
-| `RESERVATION_QUERY_LAMBDA_FUNCTION_NAME` | Lambda que consulta el dashboard | `reservation-query` |
-| `RESERVATIONS_QUERY_TOKEN` | Secreto interno BFF → Lambda de consulta; nunca se envía al navegador | — |
+| `KPI_TABLE_NAME` | Tabla DynamoDB con métricas y actividad | `hotel-kpi-dashboard` |
 | `ROOMS_SERVICE_URL` | URL de `ms-hotel-rooms` | — (obligatorio) |
 | `PUBLIC_HOST_URL` | Host público (informativo) | `http://localhost:8080` |
 
-Sin keys hardcodeadas: el `SnsClient` usa el IAM Role de la instancia en EC2, o
-`~/.aws/credentials` en local.
+Sin keys hardcodeadas: los clientes de SNS y DynamoDB usan el IAM Role de la instancia
+en EC2, o `~/.aws/credentials` en local.
 
-El rol de EC2 necesita `lambda:InvokeFunction` sobre `reservation-query`. El BFF usa la
-cadena de credenciales del instance profile para invocarla; `RESERVATIONS_QUERY_TOKEN` se
-mantiene como secreto interno compartido con la Lambda. El navegador solo llama al endpoint
-protegido del BFF.
+El BFF lee la tabla directamente con el instance profile. Su rol necesita `dynamodb:GetItem`
+y `dynamodb:Query` sobre `hotel-kpi-dashboard`; el permiso mínimo está en
+[`infra/ec2-dashboard-dynamodb-read-policy.json`](./infra/ec2-dashboard-dynamodb-read-policy.json).
+El endpoint sigue protegido para ADMIN; el navegador solo llama al BFF y nunca recibe permisos
+ni credenciales de DynamoDB.
 
 Las variables sin default son **obligatorias**: la aplicación no arranca sin ellas
 (falla al levantar, no en la primera request).
