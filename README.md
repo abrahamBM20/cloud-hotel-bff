@@ -27,6 +27,8 @@ Modelado sobre `cloud-chati-bff`.
 │                                                          │
 │  GET  /api/v1/rooms            ──▶ ms-hotel-rooms      │
 │  GET  /api/v1/reservations     ──▶ ms-hotel-rooms (consulta síncrona)
+│  GET  /api/v1/admin/dashboard  ──▶ reservation-query Lambda ──▶ DynamoDB KPI
+│                                   └─▶ ms-hotel-rooms (ocupación)
 │  POST /api/v1/reservations     ──▶ SNS ─▶ SQS ─▶ Lambda reservation-recorder
 │  PATCH /api/v1/reservations/{id}/status ─▶ SNS ─▶ SQS ─▶ Lambda reservation-status-updater
 └──────────────────────────────────────────────────────────┘
@@ -38,6 +40,7 @@ Modelado sobre `cloud-chati-bff`.
 | Crear una reserva | Lambda `reservation-recorder` | Escritura asíncrona: SNS → SQS → Lambda |
 | Cambiar el estado | Lambda `reservation-status-updater` | Idem, encolado |
 | **Leer** las reservas | `ms-hotel-rooms` | El BFF delega la consulta síncrona a la tabla compartida |
+| Dashboard ADMIN | `reservation-query` + `ms-hotel-rooms` | KPI en DynamoDB; ocupación desde el catálogo de habitaciones |
 | Validación de la reserva | BFF | Falla rápido con 400/404/409, sin gastar un mensaje de SQS |
 | Avisos al hotel | Lambda `notifier.js` | Publica en la API de notificaciones |
 
@@ -61,7 +64,34 @@ GET /api/v1/reservations                     → listado (lo resuelve ms-hotel-r
 GET   /api/v1/reservations/{id}                → una reserva
 POST  /api/v1/reservations                     → crea la reserva        → 202 Accepted
 PATCH /api/v1/reservations/{id}/status         → check-in / check-out / cancelación → 202 Accepted
+GET   /api/v1/admin/dashboard                 → métricas y actividad (solo ADMIN)
 ```
+
+El dashboard se actualiza cada cinco segundos y responde con los contadores diarios,
+actividad reciente y ocupación actual. Ejemplo resumido:
+
+```json
+{
+  "date": "2026-06-01",
+  "metrics": {
+    "reservationsCreated": 3,
+    "cancellations": 1,
+    "checkIns": 2,
+    "checkOuts": 1,
+    "paymentsConfirmed": 4
+  },
+  "activities": [],
+  "occupancy": {
+    "totalRooms": 20,
+    "occupiedRooms": 12,
+    "availableRooms": 8,
+    "occupancyRate": 60.0
+  }
+}
+```
+
+Los contadores se registran después de confirmar la escritura; la ocupación se consulta
+directamente a `ms-hotel-rooms`. La fecha del día usa `America/Santiago`.
 
 **`POST /api/v1/reservations`**
 
@@ -114,6 +144,7 @@ El claim `cognito:groups` se convierte en roles (`ROLE_ADMIN`, `ROLE_RECEPCIONIS
 
 | Endpoint | ADMIN | RECEPCIONISTA | HUESPED |
 |---|---|---|---|
+| `GET /api/v1/admin/dashboard` | sí | no | no |
 | `GET /api/v1/rooms/**` | sí | sí | sí (público) |
 | `POST/PUT/DELETE /api/v1/rooms/**` | sí | no | no |
 | `GET /api/v1/reservations` | todas | todas | **solo las suyas** |
@@ -134,11 +165,18 @@ huésped no puede leer reservas ajenas aunque manipule los query params.
 | `COGNITO_ISSUER_URI` | Pool de Cognito que valida el JWT | `us-east-1_rf0QM9OSc` |
 | `SNS_RESERVATION_TOPIC_ARN` | Topic SNS de reservas | — (obligatorio) |
 | `AWS_REGION` | Región de AWS | `us-east-1` |
+| `RESERVATION_QUERY_LAMBDA_FUNCTION_NAME` | Lambda que consulta el dashboard | `reservation-query` |
+| `RESERVATIONS_QUERY_TOKEN` | Secreto interno BFF → Lambda de consulta; nunca se envía al navegador | — |
 | `ROOMS_SERVICE_URL` | URL de `ms-hotel-rooms` | — (obligatorio) |
 | `PUBLIC_HOST_URL` | Host público (informativo) | `http://localhost:8080` |
 
 Sin keys hardcodeadas: el `SnsClient` usa el IAM Role de la instancia en EC2, o
 `~/.aws/credentials` en local.
+
+El rol de EC2 necesita `lambda:InvokeFunction` sobre `reservation-query`. El BFF usa la
+cadena de credenciales del instance profile para invocarla; `RESERVATIONS_QUERY_TOKEN` se
+mantiene como secreto interno compartido con la Lambda. El navegador solo llama al endpoint
+protegido del BFF.
 
 Las variables sin default son **obligatorias**: la aplicación no arranca sin ellas
 (falla al levantar, no en la primera request).
